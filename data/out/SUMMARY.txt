@@ -1,0 +1,20 @@
+SYNTHETIC DATA. No real person is described.
+
+  people (ground truth)         2,000
+  donor CRM records             2,087   (87 duplicates)
+  declarations                  1,206
+  donations                    12,000
+
+  THE ANSWER THE MATCHER MUST REDISCOVER
+  recoverable now                 998 donations   GBP    94,073.79
+  chase candidates              2,606 donations   GBP   263,070.37 if declarations obtained
+  GASDS candidates                513 donations
+  outside the 4-year window     2,103 donations   (must be excluded)
+
+  recoverable donations by name origin group (fairness baseline)
+    anglophone              624
+    south_asian             159
+    eastern_european         90
+    west_african             60
+    chinese                  38
+    arabic                   27
