@@ -1,0 +1,16 @@
+# Phases 1 and 2 (data generation, rules engine) need nothing here.
+# They are deliberately stdlib-only so the rules engine has no dependency
+# that could change its behaviour between versions.
+
+# Phase 3 - matcher
+pandas>=2.2
+scikit-learn>=1.5
+rapidfuzz>=3.9          # Jaro-Winkler, Levenshtein; C++ backed
+jellyfish>=1.0          # Soundex, Metaphone
+
+# Phase 4 - LLM claim drafter
+anthropic>=0.40
+python-dotenv>=1.0
+
+# Dev
+pytest>=8.0

@@ -1,0 +1,31 @@
+# Generated data.
+#
+# data/out/ is regenerable: `python data/generate.py` with SEED = 20261217
+# reproduces it byte for byte. Committing 12,000 rows of CSV would make every
+# regeneration a noisy diff and hide the real changes in the code.
+#
+# SUMMARY.txt is kept, so the headline figures are in the repo without
+# needing to run anything.
+data/out/*
+!data/out/SUMMARY.txt
+
+# Secrets. ANTHROPIC_API_KEY lives here from Phase 4 onward.
+.env
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Notebooks
+.ipynb_checkpoints/
