@@ -33,3 +33,8 @@ Thumbs.db
 # Matcher metrics and scored pairs. Regenerable with `python matcher/train.py`
 # from the fixed seed, and scored_pairs.csv is 1.1m rows.
 matcher/out/
+
+# Drafting output: LLM response cache, generated drafts, and the blind
+# rating key. key.json is ignored so nobody can be accused of rating with
+# the answers open.
+drafting/out/
