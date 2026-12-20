@@ -179,6 +179,9 @@ class Person:
         return self.street, self.postcode
 
 
+_USED_EMAILS: set[str] = set()
+
+
 def make_person(i: int) -> Person:
     group = weighted_choice(GROUP_WEIGHTS)
     male, female, surnames = NAME_POOLS[group]
@@ -202,10 +205,25 @@ def make_person(i: int) -> Person:
 
     # IANA-reserved example domains. Never a real mailbox.
     domain = rng.choice(["example.com", "example.org", "example.net"])
-    email = None if rng.random() < CORRUPTION["missing_email"] else (
-        f"{strip_accents(first).lower()}.{strip_accents(last).lower()}"
-        f"{rng.choice(['', str(rng.randint(1, 99))])}@{domain}"
-    )
+    # Unique per person, enforced. Two different people must never share an
+    # address: a mailbox belongs to one person, and the matcher is entitled
+    # to treat an exact email match as near-proof of identity.
+    #
+    # Without this, name-derived addresses collide whenever two people share
+    # a name, and every such collision hands the matcher a false identity
+    # signal. The first training run put 73 false positives in the auto-match
+    # bucket on the test set and 59 of them were exactly this: strangers who
+    # shared a surname and, through the generator, an inbox.
+    email = None
+    if rng.random() >= CORRUPTION["missing_email"]:
+        stem = f"{strip_accents(first).lower()}.{strip_accents(last).lower()}"
+        suffix = rng.choice(["", str(rng.randint(1, 99))])
+        email = f"{stem}{suffix}@{domain}"
+        bump = 1
+        while email in _USED_EMAILS:
+            bump += 1
+            email = f"{stem}{suffix}{'' if suffix else ''}{bump}@{domain}"
+        _USED_EMAILS.add(email)
 
     # Ofcom range reserved for drama and fiction (07700 900000-900999).
     phone = f"07700 900{rng.randint(0, 999):03d}"
