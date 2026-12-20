@@ -29,3 +29,7 @@ Thumbs.db
 
 # Notebooks
 .ipynb_checkpoints/
+
+# Matcher metrics and scored pairs. Regenerable with `python matcher/train.py`
+# from the fixed seed, and scored_pairs.csv is 1.1m rows.
+matcher/out/
