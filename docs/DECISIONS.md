@@ -147,3 +147,158 @@ The second run agrees on all 12,000.
 
 A disagreement found here costs an hour. The same disagreement found after the
 matcher is built on top would look like a model problem and cost days.
+
+---
+
+## 10. The matcher answers "same person", not "claimable"
+
+**Date:** 20 December 2026
+
+The matcher's label is whether a donation record and a declaration record
+describe the same human being. Nothing else.
+
+It would have been easy to train it against `recoverable_now` instead, and the
+score would have looked similar. It would also have been wrong. Whether a
+declaration covers a donation is a question about dates, cancellation and
+scope, with exact answers that rules/eligibility.py already gives. Folding
+that into a probability would mean a model confidence of 0.94 standing behind
+a claim of money owed, which is not something a finance officer can defend.
+
+Keeping them apart has a second benefit. A matching error and a rules error
+can never be mistaken for one another in the evaluation.
+
+---
+
+## 11. The matcher has its own nickname dictionary
+
+**Date:** 20 December 2026
+
+`matcher/nicknames.py` is written independently of `data/names.py`.
+
+The generator used its own table to CREATE the nicknames in the data. Handing
+the matcher that same table would have resolved every nickname in the dataset
+perfectly and reported a lookup that cannot exist in production. The matcher's
+dictionary is larger (255 entries against 33), covers names the dataset never
+uses, and deliberately misses some that it does.
+
+---
+
+## 12. Two features were measured, found redundant, and removed
+
+**Date:** 20 December 2026
+
+`metaphone_surname` correlated with `soundex_surname` at 0.990, giving both a
+variance inflation factor near 50. `email_local_similarity` correlated with
+`email_missing` at -0.923.
+
+With both present the fitted coefficients were nonsense: soundex on surnames
+came out slightly negative despite separating the classes better than almost
+any other feature, and email local-part similarity came out at -2.08. Logistic
+regression was chosen specifically so the coefficients could be shown to a
+finance officer. Coefficients that cannot be read are worse than no model
+explanation at all, because they invite a confident wrong story.
+
+After removal every variance inflation factor is below 5.
+
+`email_local_similarity` had a second problem. The generator builds email
+addresses out of names, so the feature smuggled name agreement in a second
+time and would not behave the same way against a real CRM, where addresses
+are frequently nothing like the owner's name.
+
+---
+
+## 13. Scores are calibrated, because a confidence number is shown to a user
+
+**Date:** 20 December 2026
+
+`class_weight="balanced"` is necessary at 158:1 imbalance, but it makes the
+model behave as though matches were half the data, so its raw outputs are not
+probabilities. Before calibration the model put a mean score of 0.854 on a
+bucket of validation pairs that turned out to be 6.4% matches.
+
+The review queue is meant to be sorted by confidence. A score that wrong
+cannot sort anything, and putting it in front of a user would be a lie. An
+isotonic calibrator, cross-fitted inside the training set, maps scores back
+onto observed frequencies without altering the ranking, so PR-AUC is
+unchanged. The two buckets holding 99% of the mass now sit within 0.001 of
+their observed rate.
+
+The bare uncalibrated model is still fitted, separately, because it is what
+the coefficients are read from.
+
+---
+
+## 14. The matcher found a bug in the generator
+
+**Date:** 20 December 2026
+
+The first clean training run put 73 false positives in the auto-match bucket
+on the test set. 59 of them shared a surname, and almost all shared an email
+address with the record they were wrongly matched to.
+
+They were different people. The generator built email addresses from names
+and chose a numeric suffix at random from a small range, so whenever two
+people shared a name the addresses collided: 94 addresses were shared by 201
+people. A mailbox belongs to one person, so `email_exact` is entitled to be
+near-proof of identity, and the generator was quietly handing out false proof.
+
+Fixed by enforcing global uniqueness in `make_person`. Recall on the held-out
+test set went from 0.977 to 0.996 and false negatives from 34 to 6. The
+headline recoverable figure was unchanged at GBP 94,073.79, which confirms the
+fix touched identity signals and nothing in the eligibility path.
+
+Worth stating plainly: the model was not at fault, and tuning it would have
+buried the problem rather than found it.
+
+---
+
+## 15. The fairness gap was not where it was predicted
+
+**Date:** 20 December 2026
+
+The project was built expecting the Anglophone nickname dictionary to produce
+a recall gap against other naming conventions. The mechanism is real and
+measurable: 67.7% of Anglophone legal forenames appear in the dictionary
+against 0.0% for every other group, while forename drift is just as common
+elsewhere (10.1% for Arabic names, 9.0% for West African, against 8.0% for
+Anglophone).
+
+The predicted gap did not appear. Recall by group on the held-out test set
+runs from 0.992 to 1.000, a spread of 0.008, and the lowest is Eastern
+European rather than any group the dictionary ignores.
+
+The reason is that the nickname feature barely matters. Its fitted
+coefficient is -0.036, the smallest in the model. Identity is carried by
+postcode, email and house number, which are group-neutral.
+
+The real disparity runs the other way. Anglophone donors have the WORST
+precision of any group, 0.944 against 1.000 for everyone else, because common
+Anglophone surnames collide far more often. Anglophone donors are the ones
+most likely to be wrongly matched to a stranger.
+
+This is recorded because the honest result is more useful than the predicted
+one, and because a charity deploying this needs to know the failure is a
+false-match risk concentrated among its most common surnames, not a
+missed-match risk among its minority-name donors. It should not be read as
+clearance for the dictionary: on real records, where postcodes and emails are
+missing far more often, the nickname feature would carry more weight and the
+predicted gap could well appear.
+
+---
+
+## 16. Reported precision is the test figure, not the target
+
+**Date:** 20 December 2026
+
+The plan set the auto-match bar at precision 0.98. The threshold chosen on
+validation delivers 0.981 there and 0.965 on the held-out test set.
+
+The gap is kept and reported rather than closed, because the obvious ways to
+close it are both dishonest. Re-picking the threshold until the test set reads
+0.98 would make the test set a second validation set and the number would not
+reproduce. Reporting the validation figure as the headline would quote a
+number measured on the data the threshold was fitted to.
+
+A single validation split gives a noisy threshold estimate at this precision.
+Production would set the bar using a confidence bound rather than a point
+estimate, accepting slightly less recall for a precision floor that holds.

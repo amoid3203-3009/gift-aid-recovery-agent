@@ -35,13 +35,15 @@ in it was included.
 |---|---|---|
 | 1 | Synthetic donor/donation/declaration data | **Done** |
 | 2 | Eligibility rules engine | **Done** |
-| 3 | Record matcher | Next |
-| 4 | LLM claim drafter | |
+| 3 | Record matcher | **Done** |
+| 4 | LLM claim drafter | Next |
 | 5 | Power App + agent | |
 | 6 | Evaluation harness | |
 | 7 | Ship | |
 
 **Tests:** 31/31 passing.
+**Matcher:** PR-AUC 0.9988 on a held-out test split, recall 0.996 at the
+auto-match threshold.
 **Cross-check:** the rules engine and the data generator agree on all 12,000
 donations (see *Why there are two implementations* below).
 
@@ -77,6 +79,16 @@ data/
   names.py            Name pools by naming convention, nickname dictionary
   generate.py         Synthetic data generator (stdlib only, seeded)
   out/                Generated CSVs (gitignored, regenerable)
+matcher/
+  normalise.py        Shared normalisation, used by every other module
+  dataset.py          Loading, and the definition of a true match
+  nicknames.py        The matcher's own nickname dictionary (255 entries)
+  baseline.py         Step 1: exact surname + postcode, the number to beat
+  blocking.py         Step 2: candidate generation and pair completeness
+  features.py         Step 3: 13 explainable features per pair
+  train.py            Steps 4 and 5: classifiers, thresholds, calibration
+  evaluate.py         Performance broken down by name origin group
+  out/                Metrics and scored pairs (gitignored)
 rules/
   eligibility.py      The rules engine
   test_eligibility.py 31 hand-worked tests
@@ -127,6 +139,128 @@ Full reasoning for all of the above, with dates, is in `docs/DECISIONS.md`.
 
 ---
 
+## The matcher
+
+Given a donation record and a declaration record, decide whether they describe
+the same person. Not whether the donation is claimable: that is a question
+about dates and scope with an exact answer, and the rules engine gives it.
+Keeping them apart means a model confidence never stands behind a claim of
+money owed.
+
+### Measured at each step
+
+| Step | Result |
+|---|---|
+| Baseline: exact surname + postcode | precision 0.9997, recall 0.8648 |
+| Blocking: 3 keys, union | 1,143,410 candidates from 14,472,000 possible |
+| Pair completeness | 0.9999 (one true pair lost, the recall ceiling) |
+| Logistic regression | PR-AUC 0.9976 on validation |
+| Gradient boosting | PR-AUC 0.9846 on validation |
+| **Shipped: logistic regression** | **PR-AUC 0.9988, recall 0.996 on test** |
+
+The baseline exists so the rest can be judged. It already gets 86% of the
+matches, so the real question was never "can this be done" but "can the last
+14% be recovered without losing precision". It can: recall goes from 0.865 to
+0.996 while precision holds at 0.965.
+
+### Gradient boosting lost, so it was not shipped
+
+Logistic regression beat it on PR-AUC by 0.013. The coefficients are also
+readable, which matters when a finance officer has to justify a claim. A
+neural network was not attempted: 13 tabular features will not reward one, and
+it would be slower to train and harder to explain.
+
+### Three outcomes, not two
+
+| Score | Outcome | Test set |
+|---|---|---|
+| Above the high threshold | Auto-match, still visible for review | 1,525 pairs, 96.5% true |
+| Between the thresholds | A person decides | 745 pairs |
+| Below the low threshold | Routed on as a missing declaration | 229,831 pairs, 0 true matches |
+
+No true match fell below the low threshold. The review queue is not a weakness
+to hide: it is the correct design for a system whose errors cost money, and it
+is what makes the human approval gate real rather than decorative.
+
+### Precision reported honestly
+
+The bar was set at 0.98. The threshold chosen on validation delivers 0.981
+there and **0.965 on the held-out test set**, and the test figure is the one
+quoted above.
+
+Closing that gap by re-picking the threshold until the test set read 0.98
+would turn the test set into a second validation set, and the number would not
+reproduce. In production the bar would be set from a confidence bound rather
+than a point estimate, trading a little recall for a precision floor that
+holds.
+
+### What the model learned
+
+Standardised coefficients, largest first:
+
+```
+jw_forename                      +3.447
+n_competing                      -2.041
+email_exact                      +1.986
+email_missing                    +1.930
+postcode_outward_only            -1.241
+soundex_surname                  +0.968
+declaration_precedes_donation    +0.961
+postcode_exact                   +0.568
+house_number_match               +0.427
+address_missing                  +0.412
+address_similarity               +0.411
+jw_surname                       -0.326
+nickname_hit                     -0.036
+```
+
+Two of these read oddly until you see what the reference case is.
+`email_missing` is positive because the comparison is against a pair whose
+emails are both present and different, which is strong evidence of two
+different people. `postcode_outward_only` is negative for the same reason:
+sharing a district while disagreeing on the full postcode is evidence against
+a match, not for one.
+
+`n_competing` is the feature worth pointing at. A donation whose block holds
+two candidate declarations is a different problem from one whose block holds
+forty, and without it the model cannot learn to be more cautious when a
+surname is common. Two features were removed after measurement, and the
+reasoning is in `docs/DECISIONS.md`.
+
+### The matcher found a bug in the data
+
+The first clean run put 73 false positives in the auto-match bucket. 59 shared
+a surname with the record they were wrongly matched to, and nearly all shared
+an email address. They were different people: the generator built addresses
+from names, so 94 addresses were shared by 201 people, and `email_exact` was
+being handed false proof of identity.
+
+Fixing the generator took recall from 0.977 to 0.996 and false negatives from
+34 to 6, with the headline recoverable figure unchanged. The model was never
+at fault, and tuning it would have buried the problem.
+
+### Fairness: the gap was not where it was predicted
+
+The nickname dictionary is Anglophone. 67.7% of Anglophone legal forenames
+appear in it, against 0.0% for every other group, while forename drift is just
+as common elsewhere (10.1% for Arabic names, 9.0% for West African, 8.0% for
+Anglophone). A recall gap was expected.
+
+It did not appear. Recall by group runs from 0.992 to 1.000, and the lowest is
+Eastern European rather than any group the dictionary ignores, because the
+nickname feature barely matters: its coefficient is the smallest in the model.
+
+The real disparity runs the other way. **Anglophone donors have the worst
+precision of any group, 0.944 against 1.000 for the rest**, because common
+Anglophone surnames collide far more often. They are the donors most likely to
+be wrongly matched to a stranger.
+
+This is not clearance for the dictionary. On real records, where postcodes and
+emails go missing far more often than in this dataset, the nickname feature
+would carry more weight and the predicted gap could well appear.
+
+---
+
 ## Data and UK GDPR
 
 **No real donor data is used anywhere in this project.** Every person,
@@ -164,10 +298,16 @@ The Phase 1 baseline, by recoverable donations: anglophone 624, south_asian
 Python 3.11+. Phases 1 and 2 need no third-party packages at all.
 
 ```bash
-python data/generate.py        # writes data/out/
-python rules/test_eligibility.py   # 31 tests
-python rules/crosscheck.py     # engine vs ground truth, all 12,000 rows
+python data/generate.py              # writes data/out/
+python rules/test_eligibility.py     # 31 tests
+python rules/crosscheck.py           # engine vs ground truth, all 12,000 rows
+python matcher/baseline.py           # the number to beat
+python matcher/blocking.py           # candidates and pair completeness
+python matcher/train.py              # classifiers, thresholds, calibration
+python matcher/evaluate.py           # performance by name origin group
 ```
+
+The matcher needs the packages in `requirements.txt`. Phases 1 and 2 do not.
 
 ---
 
